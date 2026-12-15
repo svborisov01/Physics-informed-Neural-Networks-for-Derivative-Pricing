@@ -158,7 +158,7 @@ def sigma_bs_bergomi(
 # ============================================================
 
 
-def _sample_interior(pinn, N_points):
+def _sample_interior(pinn, N_points, method: str = "mc", seed: int | None = None):
     """
     Sample (x, X, tau, r, xi0, omega, kappa, rho) in the training domain.
 
@@ -166,55 +166,97 @@ def _sample_interior(pinn, N_points):
     drawn from a truncated stationary Gaussian N(0, 1/(2 kappa)) so that the
     implied variance v(X) stays in a realistic range (unlike uniform X x omega
     sampling, which produced v up to O(10-100) and broke training).
+
+    Parameters
+    ----------
+    method : {"mc", "sobol", "qmc"}
+        ``mc`` uses i.i.d. torch RNG; ``sobol``/``qmc`` uses scrambled Sobol'
+        low-discrepancy points (inverse-CDF mapped) for the same laws.
+    seed : int or None
+        Scramble seed for Sobol' (ignored for ``mc``). Pass a fresh value each
+        epoch so batches do not repeat.
     """
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
+    method = str(method).lower()
+    use_qmc = method in {"sobol", "qmc", "qmc_sobol"}
 
     # Mean-reversion with a meaningful floor (avoids omega^2/(4 kappa) blow-ups)
     kappa_floor = float(getattr(pinn, "kappa_floor", 0.25))
     kappa_floor = min(kappa_floor, 0.99 * float(pinn.kappa_max))
     kappa_floor = max(kappa_floor, 1e-3)
-    kappa = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
 
-    # Stationary OU scale: std = 1/sqrt(2 kappa)
-    ou_std = 1.0 / torch.sqrt(2.0 * kappa)
-    X = (ou_std * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
-        -pinn.X_max, pinn.X_max
-    )
-
-    # Oversample near ATM (x≈0): absolute pricing error and payoff kink concentrate there
     n_atm = N_points // 2
     n_unif = N_points - n_atm
-    x_unif = pinn.x_min + (pinn.x_max - pinn.x_min) * torch.rand(
-        n_unif, 1, device=device, dtype=dtype
-    )
-    x_atm = (0.15 * torch.randn(n_atm, 1, device=device, dtype=dtype)).clamp(
-        pinn.x_min, pinn.x_max
-    )
-    x = torch.cat([x_unif, x_atm], dim=0)
 
-    # Shuffle so PDE / BC batches are mixed (keep X paired with its kappa)
-    perm = torch.randperm(N_points, device=device)
-    x = x[perm].detach().requires_grad_(True)
-    X = X[perm].detach().requires_grad_(True)
-    kappa = kappa[perm]
+    if use_qmc:
+        from support_tools.collocation_qmc import (
+            affine_from_unit,
+            sobol_standard_normal,
+            sobol_uniform,
+        )
 
-    tau = (
-        1e-4 + (pinn.T - 1e-4) * torch.rand(N_points, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
-
-    r = 1e-4 + (pinn.r_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    xi0 = 1e-4 + (pinn.xi0_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    omega = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    rho = -0.95 + 1.90 * torch.rand(N_points, 1, device=device, dtype=dtype)
+        # Uniform dims: kappa, x_unif, tau, r, xi0, omega, rho, perm_key
+        u = sobol_uniform(N_points, 8, seed=seed, device=device, dtype=dtype)
+        # Normal dims: z_X, z_x_atm
+        z = sobol_standard_normal(
+            N_points,
+            2,
+            seed=None if seed is None else int(seed) + 17,
+            device=device,
+            dtype=dtype,
+        )
+        kappa = affine_from_unit(u[:, 0:1], kappa_floor, pinn.kappa_max)
+        ou_std = 1.0 / torch.sqrt(2.0 * kappa)
+        X = (ou_std * z[:, 0:1]).clamp(-pinn.X_max, pinn.X_max)
+        x_unif = affine_from_unit(u[:n_unif, 1:2], pinn.x_min, pinn.x_max)
+        x_atm = (0.15 * z[:n_atm, 1:2]).clamp(pinn.x_min, pinn.x_max)
+        x = torch.cat([x_unif, x_atm], dim=0)
+        perm = torch.argsort(u[:, 7])
+        x = x[perm].detach().requires_grad_(True)
+        X = X[perm].detach().requires_grad_(True)
+        kappa = kappa[perm]
+        tau = affine_from_unit(u[:, 2:3], 1e-4, float(pinn.T))[perm].requires_grad_(
+            True
+        )
+        r = affine_from_unit(u[:, 3:4], 1e-4, float(pinn.r_max))[perm]
+        xi0 = affine_from_unit(u[:, 4:5], 1e-4, float(pinn.xi0_max))[perm]
+        omega = affine_from_unit(u[:, 5:6], 1e-4, float(pinn.omega_max))[perm]
+        rho = affine_from_unit(u[:, 6:7], -0.95, 0.95)[perm]
+    else:
+        kappa = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        # Stationary OU scale: std = 1/sqrt(2 kappa)
+        ou_std = 1.0 / torch.sqrt(2.0 * kappa)
+        X = (ou_std * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
+            -pinn.X_max, pinn.X_max
+        )
+        # Oversample near ATM (x≈0)
+        x_unif = pinn.x_min + (pinn.x_max - pinn.x_min) * torch.rand(
+            n_unif, 1, device=device, dtype=dtype
+        )
+        x_atm = (0.15 * torch.randn(n_atm, 1, device=device, dtype=dtype)).clamp(
+            pinn.x_min, pinn.x_max
+        )
+        x = torch.cat([x_unif, x_atm], dim=0)
+        perm = torch.randperm(N_points, device=device)
+        x = x[perm].detach().requires_grad_(True)
+        X = X[perm].detach().requires_grad_(True)
+        kappa = kappa[perm]
+        tau = (
+            1e-4 + (pinn.T - 1e-4) * torch.rand(N_points, 1, device=device, dtype=dtype)
+        ).requires_grad_(True)
+        r = 1e-4 + (pinn.r_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        xi0 = 1e-4 + (pinn.xi0_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        omega = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        rho = -0.95 + 1.90 * torch.rand(N_points, 1, device=device, dtype=dtype)
 
     return x, X, tau, r, xi0, omega, kappa, rho
 
@@ -277,9 +319,16 @@ def pde_dynamic_x(
     sigma_mode="spot_var",
     stationary=True,
     detach_source=False,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     """PDE residual loss on u = u_BS + U."""
-    x, X, tau, r, xi0, omega, kappa, rho = _sample_interior(pinn, N_points)
+    x, X, tau, r, xi0, omega, kappa, rho = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=collocation_seed,
+    )
 
     u_total, u_bs, v = _total_price(
         pinn, x, X, tau, r, xi0, omega, kappa, rho, sigma_mode, stationary
@@ -324,12 +373,19 @@ def spot_terminal_condition_x(
     N_points=2000,
     sigma_mode="spot_var",
     stationary=True,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     """Terminal payoff loss at tau = 0."""
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    x, X, _, r, xi0, omega, kappa, rho = _sample_interior(pinn, N_points)
+    x, X, _, r, xi0, omega, kappa, rho = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 101,
+    )
     tau = torch.zeros(N_points, 1, device=device, dtype=dtype)
     tau_safe = torch.full_like(x, 1e-6)
 
@@ -378,12 +434,19 @@ def spot_boundary_conditions_x(
     lambda_delta_low=0.0,
     lambda_price_high=1.0,
     lambda_delta_high=0.1,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     """Asymptotic boundary conditions in log-moneyness x."""
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    _, X, tau, r, xi0, omega, kappa, rho = _sample_interior(pinn, N_points)
+    _, X, tau, r, xi0, omega, kappa, rho = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 202,
+    )
 
     x_low = torch.full(
         (N_points, 1), pinn.x_min, device=device, dtype=dtype
@@ -708,6 +771,7 @@ def train_network(
     weight_decay=1e-2,
     cosine_eta_min=1e-5,
     detect_anomaly=False,
+    collocation_method: str = "mc",
 ):
     device = next(pinn.parameters()).device
 
@@ -734,6 +798,7 @@ def train_network(
         "model width": pinn.hidden,
         "sigma_mode": sigma_mode,
         "stationary": stationary,
+        "collocation_method": str(collocation_method),
     }
 
     best_loss = float("inf")
@@ -746,18 +811,23 @@ def train_network(
     for epoch in range(1, epochs + 1):
         pinn.train()
         optimizer.zero_grad(set_to_none=True)
+        col_seed = 1000 + 17 * epoch
 
         loss_physics = pde_dynamic_x(
             pinn=pinn,
             N_points=N_pde,
             sigma_mode=sigma_mode,
             stationary=stationary,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
         loss_terminal = spot_terminal_condition_x(
             pinn=pinn,
             N_points=N_boundary,
             sigma_mode=sigma_mode,
             stationary=stationary,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
         loss_boundary = spot_boundary_conditions_x(
             pinn=pinn,
@@ -768,6 +838,8 @@ def train_network(
             lambda_delta_low=0.0,
             lambda_price_high=1.0,
             lambda_delta_high=0.1,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
 
         loss = (
@@ -831,6 +903,7 @@ def train_network(
                         "loss": best_loss,
                         "sigma_mode": sigma_mode,
                         "stationary": stationary,
+                        "collocation_method": str(collocation_method),
                         "call_put": getattr(pinn, "call_put", None),
                         "x_min": getattr(pinn, "x_min", None),
                         "x_max": getattr(pinn, "x_max", None),

@@ -1,0 +1,73 @@
+device=cpu
+Building shared QMC+ADD references…
+  QMC+ADD reference: baseline …
+  QMC+ADD reference: strong_vovol …
+  QMC+ADD reference: strong_neg_skew …
+  QMC+ADD reference: near_bs …
+References ready in 15.3s
+
+=== Training collocation_method='mc' ===
+Epoch      1 | Time:       0.20s | LR: 1.000e-04 | Total: 1.993033e-03 | PDE_x: 1.986578e-03 | Terminal_x: 1.934607e-06 | Boundary_x: 4.520742e-06 | GradNorm: 4.399e-03 | Best: 1.993033e-03 @ 1
+Epoch    100 | Time:      13.96s | LR: 9.975e-05 | Total: 9.644780e-04 | PDE_x: 9.331332e-04 | Terminal_x: 1.997004e-05 | Boundary_x: 1.137479e-05 | GradNorm: 2.578e-03 | Best: 8.957022e-04 @ 74
+Epoch    200 | Time:      26.11s | LR: 9.902e-05 | Total: 1.452108e-03 | PDE_x: 1.399088e-03 | Terminal_x: 3.410303e-05 | Boundary_x: 1.891716e-05 | GradNorm: 3.613e-03 | Best: 8.552932e-04 @ 187
+Epoch    300 | Time:      37.80s | LR: 9.780e-05 | Total: 1.071412e-03 | PDE_x: 1.045423e-03 | Terminal_x: 1.497502e-05 | Boundary_x: 1.101469e-05 | GradNorm: 8.354e-03 | Best: 8.552932e-04 @ 187
+Epoch    400 | Time:      50.18s | LR: 9.611e-05 | Total: 1.189863e-03 | PDE_x: 1.134209e-03 | Terminal_x: 4.072722e-05 | Boundary_x: 1.492690e-05 | GradNorm: 2.395e-03 | Best: 8.536972e-04 @ 333
+Epoch    500 | Time:      62.58s | LR: 9.397e-05 | Total: 1.210852e-03 | PDE_x: 1.124047e-03 | Terminal_x: 6.506294e-05 | Boundary_x: 2.174147e-05 | GradNorm: 1.979e-02 | Best: 7.739505e-04 @ 485
+Epoch    600 | Time:      75.92s | LR: 9.141e-05 | Total: 1.088569e-03 | PDE_x: 1.007354e-03 | Terminal_x: 5.075782e-05 | Boundary_x: 3.045718e-05 | GradNorm: 9.299e-03 | Best: 7.739505e-04 @ 485
+Epoch    700 | Time:      89.44s | LR: 8.844e-05 | Total: 1.284641e-03 | PDE_x: 1.243450e-03 | Terminal_x: 2.646731e-05 | Boundary_x: 1.472393e-05 | GradNorm: 3.969e-03 | Best: 7.739505e-04 @ 485
+Epoch    800 | Time:     101.71s | LR: 8.511e-05 | Total: 1.142329e-03 | PDE_x: 1.098187e-03 | Terminal_x: 2.784441e-05 | Boundary_x: 1.629706e-05 | GradNorm: 1.239e-02 | Best: 7.739505e-04 @ 485
+Epoch    900 | Time:     114.13s | LR: 8.145e-05 | Total: 1.197769e-03 | PDE_x: 1.157441e-03 | Terminal_x: 2.488321e-05 | Boundary_x: 1.544449e-05 | GradNorm: 2.188e-03 | Best: 7.739505e-04 @ 485
+Epoch   1000 | Time:     126.15s | LR: 7.750e-05 | Total: 1.047539e-03 | PDE_x: 1.008806e-03 | Terminal_x: 2.214697e-05 | Boundary_x: 1.658649e-05 | GradNorm: 1.820e-02 | Best: 7.739505e-04 @ 485
+Epoch   1100 | Time:     138.80s | LR: 7.330e-05 | Total: 1.176656e-03 | PDE_x: 1.124073e-03 | Terminal_x: 3.127768e-05 | Boundary_x: 2.130546e-05 | GradNorm: 1.273e-03 | Best: 7.435631e-04 @ 1052
+Epoch   1200 | Time:     153.84s | LR: 6.891e-05 | Total: 1.060726e-03 | PDE_x: 9.535998e-04 | Terminal_x: 6.999892e-05 | Boundary_x: 3.712680e-05 | GradNorm: 1.936e-03 | Best: 7.435631e-04 @ 1052
+Evaluating mc…
+
+=== Training collocation_method='sobol' ===
+Epoch      1 | Time:       0.13s | LR: 1.000e-04 | Total: 1.204930e-03 | PDE_x: 1.198652e-03 | Terminal_x: 1.872124e-06 | Boundary_x: 4.406821e-06 | GradNorm: 5.666e-03 | Best: 1.204930e-03 @ 1
+Epoch    100 | Time:      13.36s | LR: 9.975e-05 | Total: 5.623847e-03 | PDE_x: 5.587252e-03 | Terminal_x: 1.827364e-05 | Boundary_x: 1.832136e-05 | GradNorm: 4.146e-01 | Best: 8.147199e-04 @ 95
+Epoch    200 | Time:      26.94s | LR: 9.902e-05 | Total: 1.835283e-03 | PDE_x: 1.530291e-03 | Terminal_x: 5.326364e-05 | Boundary_x: 2.517290e-04 | GradNorm: 1.214e-02 | Best: 7.560664e-04 @ 159
+Epoch    300 | Time:      40.17s | LR: 9.780e-05 | Total: 1.383009e-03 | PDE_x: 1.360207e-03 | Terminal_x: 1.458788e-05 | Boundary_x: 8.213750e-06 | GradNorm: 2.711e-03 | Best: 6.925508e-04 @ 230
+Epoch    400 | Time:      53.65s | LR: 9.611e-05 | Total: 1.280849e-03 | PDE_x: 1.196151e-03 | Terminal_x: 7.381364e-05 | Boundary_x: 1.088407e-05 | GradNorm: 2.389e-03 | Best: 6.925508e-04 @ 230
+Epoch    500 | Time:      66.20s | LR: 9.397e-05 | Total: 1.277531e-03 | PDE_x: 1.230769e-03 | Terminal_x: 3.421375e-05 | Boundary_x: 1.254854e-05 | GradNorm: 7.131e-03 | Best: 6.925508e-04 @ 230
+Epoch    600 | Time:      79.30s | LR: 9.141e-05 | Total: 1.606344e-03 | PDE_x: 1.548939e-03 | Terminal_x: 2.252377e-05 | Boundary_x: 3.488141e-05 | GradNorm: 4.441e-03 | Best: 6.907285e-04 @ 587
+Epoch    700 | Time:      91.91s | LR: 8.844e-05 | Total: 9.608109e-04 | PDE_x: 9.082226e-04 | Terminal_x: 3.826355e-05 | Boundary_x: 1.432473e-05 | GradNorm: 1.919e-03 | Best: 6.907285e-04 @ 587
+Epoch    800 | Time:     104.43s | LR: 8.511e-05 | Total: 1.137184e-03 | PDE_x: 1.103381e-03 | Terminal_x: 2.080815e-05 | Boundary_x: 1.299483e-05 | GradNorm: 2.861e-03 | Best: 6.177509e-04 @ 750
+Epoch    900 | Time:     116.65s | LR: 8.145e-05 | Total: 1.336389e-03 | PDE_x: 1.243499e-03 | Terminal_x: 2.437064e-05 | Boundary_x: 6.851974e-05 | GradNorm: 4.022e-03 | Best: 6.132667e-04 @ 829
+Epoch   1000 | Time:     129.46s | LR: 7.750e-05 | Total: 1.119357e-03 | PDE_x: 1.086797e-03 | Terminal_x: 2.551614e-05 | Boundary_x: 7.043219e-06 | GradNorm: 1.616e-03 | Best: 6.060265e-04 @ 916
+Epoch   1100 | Time:     141.92s | LR: 7.330e-05 | Total: 8.269059e-04 | PDE_x: 8.018865e-04 | Terminal_x: 1.184606e-05 | Boundary_x: 1.317334e-05 | GradNorm: 2.804e-03 | Best: 6.060265e-04 @ 916
+Epoch   1200 | Time:     154.43s | LR: 6.891e-05 | Total: 6.738715e-04 | PDE_x: 6.405324e-04 | Terminal_x: 2.619784e-05 | Boundary_x: 7.141310e-06 | GradNorm: 1.516e-03 | Best: 6.060265e-04 @ 916
+Evaluating sobol…
+
+Wrote results under results/bergomi_collocation_qmc
+# Bergomi 1F collocation: MC vs scrambled Sobol
+
+- epochs: `1200`
+- N_pde / N_boundary: `4000` / `1500`
+- architecture: depth `4`, width `128`
+- eval paths (QMC+ADD): `65536`
+
+## Training
+
+| method | best loss | best epoch | wall time (s) |
+|---|---:|---:|---:|
+| `mc` | 7.435631e-04 | 1052 | 155.1 |
+| `sobol` | 6.060265e-04 | 916 | 154.4 |
+
+## Price error vs QMC+ADD (absolute)
+
+| smile | method | RMSE | MAE | L∞ | rel RMSE |
+|---|---|---:|---:|---:|---:|
+| baseline | `mc` | 0.272892 | 0.220848 | 0.554677 | 0.050192 |
+| baseline | `sobol` | 0.252895 | 0.196199 | 0.768295 | 0.100192 |
+| strong_vovol | `mc` | 0.354620 | 0.314328 | 0.624751 | 0.178075 |
+| strong_vovol | `sobol` | 0.652195 | 0.503633 | 1.836446 | 0.309463 |
+| strong_neg_skew | `mc` | 0.492924 | 0.394131 | 0.987215 | 0.053429 |
+| strong_neg_skew | `sobol` | 0.421909 | 0.370347 | 0.699357 | 0.086490 |
+| near_bs | `mc` | 0.036782 | 0.015756 | 0.171177 | 0.033818 |
+| near_bs | `sobol` | 0.042313 | 0.025183 | 0.172643 | 0.034909 |
+
+## Aggregate (mean over smiles)
+
+- `mc`: mean abs RMSE = **0.289304**, mean rel RMSE = **0.078878**
+- `sobol`: mean abs RMSE = **0.342328**, mean rel RMSE = **0.132764**
+

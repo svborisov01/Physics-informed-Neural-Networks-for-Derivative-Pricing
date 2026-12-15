@@ -232,18 +232,9 @@ def sigma_bs_bergomi2(
     raise ValueError(f"Unknown sigma mode '{mode}'")
 
 
-def _sample_correlations(N_points, device, dtype):
-    """
-    Sample (ρ1, ρ2, ρ12) so the 3×3 correlation matrix of (W^S, W1, W2) is PSD.
-    """
-    rho1 = -0.9 + 1.6 * torch.rand(N_points, 1, device=device, dtype=dtype)  # mostly neg
-    rho2 = -0.7 + 1.4 * torch.rand(N_points, 1, device=device, dtype=dtype)
-    # Bound |ρ12| by the PSD constraint roughly |ρ12| ≤ 1 and det ≥ 0.
-    # Use a safe range and reject/clamp via Schur complement.
-    rho12_raw = -0.6 + 1.2 * torch.rand(N_points, 1, device=device, dtype=dtype)
-    # Require 1 - ρ1² - ρ2² - ρ12² + 2 ρ1 ρ2 ρ12 ≥ 0
-    # Clamp ρ12 toward 0 until constraint holds (cheap projection).
-    rho12 = rho12_raw.clone()
+def _project_correlations(rho1, rho2, rho12):
+    """Clamp ρ12 so the (W^S, W1, W2) correlation matrix stays PSD."""
+    rho12 = rho12.clone()
     for _ in range(4):
         det_like = (
             1.0
@@ -257,81 +248,167 @@ def _sample_correlations(N_points, device, dtype):
     return rho1, rho2, rho12
 
 
-def _sample_interior(pinn, N_points):
-    """Sample interior collocation points for the 2-factor Bergomi PDE."""
+def _sample_correlations(N_points, device, dtype, u=None):
+    """
+    Sample (ρ1, ρ2, ρ12) so the 3×3 correlation matrix of (W^S, W1, W2) is PSD.
+
+    If ``u`` is provided with shape ``(N, 3)`` in (0,1), use those unit samples
+    instead of ``torch.rand`` (for Sobol' collocation).
+    """
+    if u is None:
+        rho1 = -0.9 + 1.6 * torch.rand(N_points, 1, device=device, dtype=dtype)
+        rho2 = -0.7 + 1.4 * torch.rand(N_points, 1, device=device, dtype=dtype)
+        rho12_raw = -0.6 + 1.2 * torch.rand(N_points, 1, device=device, dtype=dtype)
+    else:
+        rho1 = -0.9 + 1.6 * u[:, 0:1]
+        rho2 = -0.7 + 1.4 * u[:, 1:2]
+        rho12_raw = -0.6 + 1.2 * u[:, 2:3]
+    return _project_correlations(rho1, rho2, rho12_raw)
+
+
+def _sample_interior(pinn, N_points, method: str = "mc", seed: int | None = None):
+    """
+    Sample interior collocation points for the 2-factor Bergomi PDE.
+
+    ``method`` is ``\"mc\"`` (default) or ``\"sobol\"`` / ``\"qmc\"`` for
+    scrambled Sobol' low-discrepancy collocation (same marginal laws).
+    """
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
+    method = str(method).lower()
+    use_qmc = method in {"sobol", "qmc", "qmc_sobol"}
 
     kappa_floor = float(getattr(pinn, "kappa_floor", 0.25))
     kappa_floor = min(kappa_floor, 0.99 * float(pinn.kappa_max))
     kappa_floor = max(kappa_floor, 1e-3)
 
-    # Prefer separated timescales: κ1 > κ2 on average (fast / slow)
-    kappa1 = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    kappa2 = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    # Swap so kappa1 is the faster factor
-    swap = kappa1 < kappa2
-    kappa1, kappa2 = (
-        torch.where(swap, kappa2, kappa1),
-        torch.where(swap, kappa1, kappa2),
-    )
-
-    ou_std1 = 1.0 / torch.sqrt(2.0 * kappa1)
-    ou_std2 = 1.0 / torch.sqrt(2.0 * kappa2)
-    X1 = (ou_std1 * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
-        -pinn.X1_max, pinn.X1_max
-    )
-    X2 = (ou_std2 * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
-        -pinn.X2_max, pinn.X2_max
-    )
-
     n_atm = N_points // 2
     n_unif = N_points - n_atm
-    x_unif = pinn.x_min + (pinn.x_max - pinn.x_min) * torch.rand(
-        n_unif, 1, device=device, dtype=dtype
-    )
-    x_atm = (0.15 * torch.randn(n_atm, 1, device=device, dtype=dtype)).clamp(
-        pinn.x_min, pinn.x_max
-    )
-    x = torch.cat([x_unif, x_atm], dim=0)
-
-    perm = torch.randperm(N_points, device=device)
-    x = x[perm].detach().requires_grad_(True)
-    X1 = X1[perm].detach().requires_grad_(True)
-    X2 = X2[perm].detach().requires_grad_(True)
-    kappa1 = kappa1[perm]
-    kappa2 = kappa2[perm]
-
-    # Mix uniform and short-τ-biased samples — short smiles drive most of the
-    # Bergomi residual and were under-sampled by a flat-in-τ design.
     n_short = N_points // 2
     n_unif_t = N_points - n_short
-    tau_unif = 1e-4 + (pinn.T - 1e-4) * torch.rand(
-        n_unif_t, 1, device=device, dtype=dtype
-    )
-    # Beta(0.5, 1.5) puts mass near 0; scale to (0, T]
-    tau_short = (pinn.T * torch.distributions.Beta(0.5, 1.5).sample((n_short, 1)).to(
-        device=device, dtype=dtype
-    )).clamp(1e-4, pinn.T)
-    tau = torch.cat([tau_unif, tau_short], dim=0)[perm].requires_grad_(True)
 
-    r = 1e-4 + (pinn.r_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    xi0 = 1e-4 + (pinn.xi0_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    omega1 = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    omega2 = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
-        N_points, 1, device=device, dtype=dtype
-    )
-    rho1, rho2, rho12 = _sample_correlations(N_points, device, dtype)
+    if use_qmc:
+        from support_tools.collocation_qmc import (
+            affine_from_unit,
+            sobol_beta,
+            sobol_standard_normal,
+            sobol_uniform,
+        )
+
+        # Uniform: κ1, κ2, x_unif, τ_unif, r, ξ0, ω1, ω2, ρ1, ρ2, ρ12, perm
+        u = sobol_uniform(N_points, 12, seed=seed, device=device, dtype=dtype)
+        z = sobol_standard_normal(
+            N_points,
+            3,
+            seed=None if seed is None else int(seed) + 19,
+            device=device,
+            dtype=dtype,
+        )
+        kappa1 = affine_from_unit(u[:, 0:1], kappa_floor, pinn.kappa_max)
+        kappa2 = affine_from_unit(u[:, 1:2], kappa_floor, pinn.kappa_max)
+        swap = kappa1 < kappa2
+        kappa1, kappa2 = (
+            torch.where(swap, kappa2, kappa1),
+            torch.where(swap, kappa1, kappa2),
+        )
+        ou_std1 = 1.0 / torch.sqrt(2.0 * kappa1)
+        ou_std2 = 1.0 / torch.sqrt(2.0 * kappa2)
+        X1 = (ou_std1 * z[:, 0:1]).clamp(-pinn.X1_max, pinn.X1_max)
+        X2 = (ou_std2 * z[:, 1:2]).clamp(-pinn.X2_max, pinn.X2_max)
+        x_unif = affine_from_unit(u[:n_unif, 2:3], pinn.x_min, pinn.x_max)
+        x_atm = (0.15 * z[:n_atm, 2:3]).clamp(pinn.x_min, pinn.x_max)
+        x = torch.cat([x_unif, x_atm], dim=0)
+        tau_unif = affine_from_unit(u[:n_unif_t, 3:4], 1e-4, float(pinn.T))
+        tau_short = (
+            float(pinn.T)
+            * sobol_beta(
+                n_short,
+                0.5,
+                1.5,
+                seed=None if seed is None else int(seed) + 23,
+                device=device,
+                dtype=dtype,
+            )
+        ).clamp(1e-4, float(pinn.T))
+        tau = torch.cat([tau_unif, tau_short], dim=0)
+        perm = torch.argsort(u[:, 11])
+        x = x[perm].detach().requires_grad_(True)
+        X1 = X1[perm].detach().requires_grad_(True)
+        X2 = X2[perm].detach().requires_grad_(True)
+        kappa1 = kappa1[perm]
+        kappa2 = kappa2[perm]
+        tau = tau[perm].requires_grad_(True)
+        r = affine_from_unit(u[:, 4:5], 1e-4, float(pinn.r_max))[perm]
+        xi0 = affine_from_unit(u[:, 5:6], 1e-4, float(pinn.xi0_max))[perm]
+        omega1 = affine_from_unit(u[:, 6:7], 1e-4, float(pinn.omega_max))[perm]
+        omega2 = affine_from_unit(u[:, 7:8], 1e-4, float(pinn.omega_max))[perm]
+        rho1, rho2, rho12 = _sample_correlations(
+            N_points, device, dtype, u=u[:, 8:11]
+        )
+        rho1, rho2, rho12 = rho1[perm], rho2[perm], rho12[perm]
+    else:
+        # Prefer separated timescales: κ1 > κ2 on average (fast / slow)
+        kappa1 = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        kappa2 = kappa_floor + (pinn.kappa_max - kappa_floor) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        swap = kappa1 < kappa2
+        kappa1, kappa2 = (
+            torch.where(swap, kappa2, kappa1),
+            torch.where(swap, kappa1, kappa2),
+        )
+
+        ou_std1 = 1.0 / torch.sqrt(2.0 * kappa1)
+        ou_std2 = 1.0 / torch.sqrt(2.0 * kappa2)
+        X1 = (ou_std1 * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
+            -pinn.X1_max, pinn.X1_max
+        )
+        X2 = (ou_std2 * torch.randn(N_points, 1, device=device, dtype=dtype)).clamp(
+            -pinn.X2_max, pinn.X2_max
+        )
+
+        x_unif = pinn.x_min + (pinn.x_max - pinn.x_min) * torch.rand(
+            n_unif, 1, device=device, dtype=dtype
+        )
+        x_atm = (0.15 * torch.randn(n_atm, 1, device=device, dtype=dtype)).clamp(
+            pinn.x_min, pinn.x_max
+        )
+        x = torch.cat([x_unif, x_atm], dim=0)
+
+        perm = torch.randperm(N_points, device=device)
+        x = x[perm].detach().requires_grad_(True)
+        X1 = X1[perm].detach().requires_grad_(True)
+        X2 = X2[perm].detach().requires_grad_(True)
+        kappa1 = kappa1[perm]
+        kappa2 = kappa2[perm]
+
+        # Mix uniform and short-τ-biased samples
+        tau_unif = 1e-4 + (pinn.T - 1e-4) * torch.rand(
+            n_unif_t, 1, device=device, dtype=dtype
+        )
+        tau_short = (
+            pinn.T
+            * torch.distributions.Beta(0.5, 1.5).sample((n_short, 1)).to(
+                device=device, dtype=dtype
+            )
+        ).clamp(1e-4, pinn.T)
+        tau = torch.cat([tau_unif, tau_short], dim=0)[perm].requires_grad_(True)
+
+        r = 1e-4 + (pinn.r_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        xi0 = 1e-4 + (pinn.xi0_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        omega1 = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        omega2 = 1e-4 + (pinn.omega_max - 1e-4) * torch.rand(
+            N_points, 1, device=device, dtype=dtype
+        )
+        rho1, rho2, rho12 = _sample_correlations(N_points, device, dtype)
 
     return (
         x,
@@ -402,6 +479,8 @@ def pde_dynamic_x(
     detach_source: bool = True,
     huber_delta: float = 1.0,
     relative_bs: bool = True,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     """
     PDE residual loss on softplus(u_BS + U).
@@ -432,7 +511,12 @@ def pde_dynamic_x(
         rho1,
         rho2,
         rho12,
-    ) = _sample_interior(pinn, N_points)
+    ) = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=collocation_seed,
+    )
 
     beta = float(getattr(pinn, "price_softplus_beta", DEFAULT_PRICE_SOFTPLUS_BETA))
 
@@ -574,6 +658,8 @@ def spot_terminal_condition_x(
     N_points=1500,
     sigma_mode="spot_var",
     stationary=True,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
@@ -591,7 +677,12 @@ def spot_terminal_condition_x(
         rho1,
         rho2,
         rho12,
-    ) = _sample_interior(pinn, N_points)
+    ) = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 101,
+    )
     tau = torch.zeros(N_points, 1, device=device, dtype=dtype)
     tau_safe = torch.full_like(x, 1e-6)
 
@@ -638,6 +729,8 @@ def spot_boundary_conditions_x(
     lambda_delta_low=0.0,
     lambda_price_high=1.0,
     lambda_delta_high=0.1,
+    collocation_method: str = "mc",
+    collocation_seed: int | None = None,
 ):
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
@@ -655,7 +748,12 @@ def spot_boundary_conditions_x(
         rho1,
         rho2,
         rho12,
-    ) = _sample_interior(pinn, N_points)
+    ) = _sample_interior(
+        pinn,
+        N_points,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 202,
+    )
 
     x_low = torch.full(
         (N_points, 1), pinn.x_min, device=device, dtype=dtype
@@ -1215,6 +1313,7 @@ def train_network(
     use_mc_anchor: bool = True,
     mc_anchor_paths: int = 25_000,
     mc_anchor_batch=None,
+    collocation_method: str = "mc",
     grad_clip=1.0,
     print_every=100,
     best_model_path="checkpoints/bergomi2.pt",
@@ -1231,6 +1330,7 @@ def train_network(
       for the evaluation market — this corrects the ATM underpricing that pure
       PDE training left behind without needing thousands more epochs.
     - ``mc_anchor_batch`` reuses a precomputed anchor dict (skips rebuild).
+    - ``collocation_method`` is ``\"mc\"`` or ``\"sobol\"`` for PDE/BC point sampling.
     - Default ``sigma_mode='flat_fwd'`` keeps the BS baseline near the right
       ATM level so U only learns the true Bergomi correction.
     """
@@ -1283,6 +1383,7 @@ def train_network(
         "balance_losses": balance_losses,
         "use_mc_anchor": bool(anchor is not None),
         "lambda_data": float(lambda_data),
+        "collocation_method": str(collocation_method),
     }
 
     best_loss = float("inf")
@@ -1293,6 +1394,7 @@ def train_network(
     for epoch in range(1, epochs + 1):
         pinn.train()
         optimizer.zero_grad(set_to_none=True)
+        col_seed = 1000 + 17 * epoch
 
         # Linear anneal of PDE weight over the first half of training
         t_anneal = min(1.0, (epoch - 1) / max(epochs // 2, 1))
@@ -1307,12 +1409,24 @@ def train_network(
             stationary=stationary,
             detach_source=detach_source,
             relative_bs=relative_bs,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
         loss_terminal = spot_terminal_condition_x(
-            pinn, N_points=N_boundary, sigma_mode=sigma_mode, stationary=stationary
+            pinn,
+            N_points=N_boundary,
+            sigma_mode=sigma_mode,
+            stationary=stationary,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
         loss_boundary = spot_boundary_conditions_x(
-            pinn, N_points=N_boundary, sigma_mode=sigma_mode, stationary=stationary
+            pinn,
+            N_points=N_boundary,
+            sigma_mode=sigma_mode,
+            stationary=stationary,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
         if anchor is not None:
             loss_data = mc_anchor_loss(
@@ -1414,6 +1528,7 @@ def train_network(
                             getattr(pinn, "feature_names", FEATURE_NAMES)
                         ),
                         "use_mc_anchor": bool(anchor is not None),
+                        "collocation_method": str(collocation_method),
                     },
                     best_model_path,
                 )

@@ -1,0 +1,186 @@
+{
+  "config": {
+    "epochs": 1000,
+    "N_pde": 3500,
+    "N_boundary": 1200,
+    "lr": 0.0001,
+    "hidden": 96,
+    "depth": 4,
+    "feature_set": "v1b",
+    "seed": 42,
+    "n_paths": 40000,
+    "n_steps": 80,
+    "use_mc_anchor": true,
+    "mc_anchor_paths": 20000,
+    "markets": [
+      "baseline",
+      "strong_vovol",
+      "strong_neg_skew",
+      "near_bs"
+    ],
+    "device": "cpu",
+    "domain": {
+      "x_min": -3.0,
+      "x_max": 3.0,
+      "X1_max": 3.0,
+      "X2_max": 3.0,
+      "T": 2.0,
+      "r_max": 0.15,
+      "xi0_max": 0.12,
+      "omega_max": 2.0,
+      "kappa_max": 6.0,
+      "v_max": 1.0,
+      "kappa_floor": 0.25
+    }
+  },
+  "methods": {
+    "mc": {
+      "train": {
+        "best_loss": 0.00043994539828418056,
+        "best_epoch": 615,
+        "wall_s": 168.39156413078308,
+        "checkpoint": "results/bergomi2_collocation_qmc/checkpoints/bergomi2_col_mc.pt"
+      },
+      "metrics": {
+        "baseline": {
+          "abs_norms": {
+            "MAE": 0.16822508926626994,
+            "RMSE": 0.1930445947510097,
+            "Linf": 0.3358498032118433
+          },
+          "rel_norms": {
+            "MAE": 0.02343921928141334,
+            "RMSE": 0.03425979209708071,
+            "Linf": 0.08831522290057445
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.08334220200777054
+          }
+        },
+        "strong_vovol": {
+          "abs_norms": {
+            "MAE": 0.40703061317155803,
+            "RMSE": 0.5052890729915676,
+            "Linf": 0.9914258248551064
+          },
+          "rel_norms": {
+            "MAE": 0.03796034143171674,
+            "RMSE": 0.053875997591447775,
+            "Linf": 0.17742805774926265
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.00904118176549673
+          }
+        },
+        "strong_neg_skew": {
+          "abs_norms": {
+            "MAE": 0.27446073124050663,
+            "RMSE": 0.3120876206967198,
+            "Linf": 0.5555620407968647
+          },
+          "rel_norms": {
+            "MAE": 0.040275858231829734,
+            "RMSE": 0.05974120941860705,
+            "Linf": 0.14501488645279018
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.07235049456357956
+          }
+        },
+        "near_bs": {
+          "abs_norms": {
+            "MAE": 0.046342449249320516,
+            "RMSE": 0.07499479980094897,
+            "Linf": 0.24089020072709388
+          },
+          "rel_norms": {
+            "MAE": 0.006981381689167104,
+            "RMSE": 0.023969189681170032,
+            "Linf": 0.14148759382845336
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.20460925996303558
+          }
+        }
+      }
+    },
+    "sobol": {
+      "train": {
+        "best_loss": 0.00037689685632358305,
+        "best_epoch": 862,
+        "wall_s": 173.44773697853088,
+        "checkpoint": "results/bergomi2_collocation_qmc/checkpoints/bergomi2_col_sobol.pt"
+      },
+      "metrics": {
+        "baseline": {
+          "abs_norms": {
+            "MAE": 0.16593411247057677,
+            "RMSE": 0.1924454550621465,
+            "Linf": 0.34562629459977057
+          },
+          "rel_norms": {
+            "MAE": 0.02738003847215448,
+            "RMSE": 0.04164925038742171,
+            "Linf": 0.1267775292672433
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.1024845540523529
+          }
+        },
+        "strong_vovol": {
+          "abs_norms": {
+            "MAE": 0.37213146010745063,
+            "RMSE": 0.44129275821977076,
+            "Linf": 0.8904431588394814
+          },
+          "rel_norms": {
+            "MAE": 0.039668184566792275,
+            "RMSE": 0.05433231288885786,
+            "Linf": 0.14321763680173308
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.015589387156069279
+          }
+        },
+        "strong_neg_skew": {
+          "abs_norms": {
+            "MAE": 0.26833389198686913,
+            "RMSE": 0.30301576285770865,
+            "Linf": 0.5081491684824115
+          },
+          "rel_norms": {
+            "MAE": 0.04645095882116832,
+            "RMSE": 0.07106479844288684,
+            "Linf": 0.16710115925069022
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.09341052919626236
+          }
+        },
+        "near_bs": {
+          "abs_norms": {
+            "MAE": 0.04491395853773748,
+            "RMSE": 0.07310184021641902,
+            "Linf": 0.2351261931587345
+          },
+          "rel_norms": {
+            "MAE": 0.006774479324034546,
+            "RMSE": 0.023944641074877204,
+            "Linf": 0.14162247130280053
+          },
+          "positivity": {
+            "n_negative": 0,
+            "min_price": 0.20475159585475922
+          }
+        }
+      }
+    }
+  }
+}

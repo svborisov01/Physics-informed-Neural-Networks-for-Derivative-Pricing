@@ -116,6 +116,16 @@ history = train_network(pinn, epochs=5000, best_model_path="checkpoints/my_model
 python scripts/train_bergomi2.py --epochs 1200
 ```
 
+Train **all** models locally (loss plots, slice metrics, comparison table under `artifacts/`):
+
+```bash
+python scripts/train_all_models.py --epochs 8000 --device cuda
+```
+
+2F Bergomi training defaults to **Sobol** collocation (`collocation_method="sobol"`); 2D / HD / Heston use Sobol ATM-biased collocation as well.
+
+See `docs/REDUNDANCY_AUDIT.md` for duplicate scripts, legacy checkpoints, and unused benchmark helpers.
+
 Walkthroughs: `notebooks/demo_all_models.ipynb`, `notebooks/demo_full.ipynb`.
 
 ## Checkpoints

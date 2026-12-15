@@ -7,3 +7,4 @@ venv/
 .DS_Store
 *.code-workspace
 results/bergomi2/hillclimb/*.pt
+artifacts/

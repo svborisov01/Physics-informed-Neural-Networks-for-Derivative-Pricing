@@ -16,18 +16,27 @@ torch.manual_seed(42)
 np.random.seed(42)
 
 
-def pde_dynamic_x(pinn, Npoints=5000):
+def pde_dynamic_x(
+    pinn,
+    Npoints=5000,
+    collocation_method: str = "sobol",
+    collocation_seed: int | None = None,
+):
+    from support_tools.collocation_sampling import sample_x_tau
+
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    x = (
-        pinn.x_min
-        + (pinn.x_max - pinn.x_min) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
-    tau = (
-        1e-4
-        + (pinn.T - 1e-4) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
+    x, tau = sample_x_tau(
+        pinn.x_min,
+        pinn.x_max,
+        pinn.T,
+        Npoints,
+        device,
+        dtype,
+        method=collocation_method,
+        seed=collocation_seed,
+    )
 
     r = torch.full((Npoints, 1), pinn.r, device=device, dtype=dtype)
     sigma = torch.full((Npoints, 1), pinn.sigma, device=device, dtype=dtype)
@@ -46,14 +55,26 @@ def pde_dynamic_x(pinn, Npoints=5000):
     return torch.mean(residual**2)
 
 
-def spot_terminal_condition_x(pinn, Npoints=2000):
+def spot_terminal_condition_x(
+    pinn,
+    Npoints=2000,
+    collocation_method: str = "sobol",
+    collocation_seed: int | None = None,
+):
+    from support_tools.collocation_sampling import sample_x_only
+
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    x = (
-        pinn.x_min
-        + (pinn.x_max - pinn.x_min) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
+    x = sample_x_only(
+        pinn.x_min,
+        pinn.x_max,
+        Npoints,
+        device,
+        dtype,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 101,
+    )
     tau = torch.zeros(Npoints, 1, device=device, dtype=dtype)
 
     u = pinn.forward_x(x, tau)
@@ -76,14 +97,22 @@ def spot_boundary_conditions_x(
     lambdadeltalow=0.0,
     lambdapricehigh=1.0,
     lambdadeltahigh=0.1,
+    collocation_method: str = "sobol",
+    collocation_seed: int | None = None,
 ):
+    from support_tools.collocation_sampling import sample_tau_only
+
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    tau = (
-        1e-4
-        + (pinn.T - 1e-4) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
+    tau = sample_tau_only(
+        pinn.T,
+        Npoints,
+        device,
+        dtype,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 202,
+    )
 
     r = torch.full((Npoints, 1), pinn.r, device=device, dtype=dtype)
 
@@ -128,18 +157,27 @@ def spot_boundary_conditions_x(
     )
 
 
-def american_constraint_x(pinn, Npoints=2000):
+def american_constraint_x(
+    pinn,
+    Npoints=2000,
+    collocation_method: str = "sobol",
+    collocation_seed: int | None = None,
+):
+    from support_tools.collocation_sampling import sample_x_tau
+
     device = next(pinn.parameters()).device
     dtype = next(pinn.parameters()).dtype
 
-    x = (
-        pinn.x_min
-        + (pinn.x_max - pinn.x_min) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
-    tau = (
-        1e-4
-        + (pinn.T - 1e-4) * torch.rand(Npoints, 1, device=device, dtype=dtype)
-    ).requires_grad_(True)
+    x, tau = sample_x_tau(
+        pinn.x_min,
+        pinn.x_max,
+        pinn.T,
+        Npoints,
+        device,
+        dtype,
+        method=collocation_method,
+        seed=None if collocation_seed is None else int(collocation_seed) + 303,
+    )
 
     u = pinn.forward_x(x, tau)
 
@@ -288,8 +326,9 @@ def train_network(
     epochs=5000,
     lr=1e-4,
     lambda_boundary=1.0,
-    lambda_terminal=1.0,
+    lambda_terminal=2.0,
     lambda_american=0.0,
+    collocation_method: str = "sobol",
     grad_clip=1.0,
     print_every=100,
     best_model_path="best_pinn_x_space.pt",
@@ -304,9 +343,9 @@ def train_network(
     pinn.to(device)
 
     optimizer = torch.optim.AdamW(pinn.parameters(), lr=lr, weight_decay=weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
         optimizer,
-        T_max=epochs,
+        T_0=min(3000, max(epochs // 2, 500)),
         eta_min=cosine_eta_min,
     )
 
@@ -323,6 +362,7 @@ def train_network(
         "best_epoch": None,
         "model depth": pinn.depth,
         "model width": pinn.hidden,
+        "collocation_method": str(collocation_method),
     }
 
     best_loss = float("inf")
@@ -335,9 +375,20 @@ def train_network(
     for epoch in range(1, epochs + 1):
         pinn.train()
         optimizer.zero_grad(set_to_none=True)
+        col_seed = 1000 + 17 * epoch
 
-        loss_physics = pde_dynamic_x(pinn=pinn, Npoints=n_pde)
-        loss_terminal = spot_terminal_condition_x(pinn=pinn, Npoints=n_boundary)
+        loss_physics = pde_dynamic_x(
+            pinn=pinn,
+            Npoints=n_pde,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
+        )
+        loss_terminal = spot_terminal_condition_x(
+            pinn=pinn,
+            Npoints=n_boundary,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
+        )
         loss_boundary = spot_boundary_conditions_x(
             pinn=pinn,
             Npoints=n_boundary,
@@ -345,10 +396,17 @@ def train_network(
             lambdadeltalow=0.1,
             lambdapricehigh=1.0,
             lambdadeltahigh=0.5,
+            collocation_method=collocation_method,
+            collocation_seed=col_seed,
         )
 
         if lambda_american > 0.0:
-            loss_american = american_constraint_x(pinn=pinn, Npoints=n_boundary)
+            loss_american = american_constraint_x(
+                pinn=pinn,
+                Npoints=n_boundary,
+                collocation_method=collocation_method,
+                collocation_seed=col_seed,
+            )
         else:
             loss_american = torch.zeros(
                 1, device=device, dtype=next(pinn.parameters()).dtype

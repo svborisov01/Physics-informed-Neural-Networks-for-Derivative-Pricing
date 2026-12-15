@@ -72,11 +72,12 @@ def sample_x_only(
     method: str = "mc",
     seed: Optional[int] = None,
     atm_fraction: float = 0.5,
+    T: float = 1.0,
 ) -> torch.Tensor:
     x, _ = sample_x_tau(
         x_min,
         x_max,
-        T=1.0,
+        T=float(T),
         N=N,
         device=device,
         dtype=dtype,

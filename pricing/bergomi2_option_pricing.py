@@ -1313,7 +1313,7 @@ def train_network(
     use_mc_anchor: bool = True,
     mc_anchor_paths: int = 25_000,
     mc_anchor_batch=None,
-    collocation_method: str = "mc",
+    collocation_method: str = "sobol",
     grad_clip=1.0,
     print_every=100,
     best_model_path="checkpoints/bergomi2.pt",
@@ -1330,7 +1330,8 @@ def train_network(
       for the evaluation market — this corrects the ATM underpricing that pure
       PDE training left behind without needing thousands more epochs.
     - ``mc_anchor_batch`` reuses a precomputed anchor dict (skips rebuild).
-    - ``collocation_method`` is ``\"mc\"`` or ``\"sobol\"`` for PDE/BC point sampling.
+    - ``collocation_method`` is ``\"mc\"`` or ``\"sobol\"`` for PDE/BC point sampling
+      (default ``sobol``).
     - Default ``sigma_mode='flat_fwd'`` keeps the BS baseline near the right
       ATM level so U only learns the true Bergomi correction.
     """

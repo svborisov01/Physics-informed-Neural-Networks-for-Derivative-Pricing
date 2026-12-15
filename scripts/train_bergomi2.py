@@ -73,6 +73,7 @@ def main():
         balance_losses=False,
         use_mc_anchor=True,
         lambda_data=2.0,
+        collocation_method="sobol",
         print_every=args.print_every,
         best_model_path=args.checkpoint,
         save_model=True,

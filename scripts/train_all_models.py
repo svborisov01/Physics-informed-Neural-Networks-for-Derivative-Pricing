@@ -276,7 +276,7 @@ def _model_specs(
                 n_boundary=n_boundary,
                 epochs=epochs,
                 lr=1e-4,
-                collocation_method="sobol",
+                collocation_method="mc",
                 print_every=max(epochs // 20, 50),
                 save_model=True,
             ),

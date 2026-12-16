@@ -8,6 +8,8 @@ import warnings
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
+from support_tools.analytical_pricing_tools import bs_option_normalized_from_x
+
 
 # ============================================================
 # Set random seeds for reproducibility
@@ -19,8 +21,9 @@ np.random.seed(42)
 def pde_dynamic_x(
     pinn,
     Npoints=5000,
-    collocation_method: str = "sobol",
+    collocation_method: str = "mc",
     collocation_seed: int | None = None,
+    atm_fraction: float = 0.35,
 ):
     from support_tools.collocation_sampling import sample_x_tau
 
@@ -36,6 +39,7 @@ def pde_dynamic_x(
         dtype,
         method=collocation_method,
         seed=collocation_seed,
+        atm_fraction=atm_fraction,
     )
 
     r = torch.full((Npoints, 1), pinn.r, device=device, dtype=dtype)
@@ -58,7 +62,7 @@ def pde_dynamic_x(
 def spot_terminal_condition_x(
     pinn,
     Npoints=2000,
-    collocation_method: str = "sobol",
+    collocation_method: str = "mc",
     collocation_seed: int | None = None,
 ):
     from support_tools.collocation_sampling import sample_x_only
@@ -74,6 +78,7 @@ def spot_terminal_condition_x(
         dtype,
         method=collocation_method,
         seed=None if collocation_seed is None else int(collocation_seed) + 101,
+        T=pinn.T,
     )
     tau = torch.zeros(Npoints, 1, device=device, dtype=dtype)
 
@@ -97,7 +102,7 @@ def spot_boundary_conditions_x(
     lambdadeltalow=0.0,
     lambdapricehigh=1.0,
     lambdadeltahigh=0.1,
-    collocation_method: str = "sobol",
+    collocation_method: str = "mc",
     collocation_seed: int | None = None,
 ):
     from support_tools.collocation_sampling import sample_tau_only
@@ -160,7 +165,7 @@ def spot_boundary_conditions_x(
 def american_constraint_x(
     pinn,
     Npoints=2000,
-    collocation_method: str = "sobol",
+    collocation_method: str = "mc",
     collocation_seed: int | None = None,
 ):
     from support_tools.collocation_sampling import sample_x_tau
@@ -200,14 +205,13 @@ def american_constraint_x(
 
 class PINN(nn.Module):
     """
-    PINN for normalized HD/Black-Scholes option price with fixed deal parameters
+    PINN for normalized Black–Scholes with fixed (r, sigma):
 
-        u(x, tau) = V / K
-        x = log(S / K)
+        u(x, tau) = u_BS(x, tau; r, sigma) + U_theta(x, tau)
 
-    No analytical baseline is used.
-    The architecture enforces the correct asymptotic shape directly.
-    Interest rate r and volatility sigma are fixed at initialization.
+    The network learns a correction ``U`` on top of the closed-form BS baseline so
+    spatial boundaries and the terminal condition are feasible (pure softplus MLPs
+    stall on the deep ITM wing when |x| is large).
     """
 
     def __init__(
@@ -271,21 +275,20 @@ class PINN(nn.Module):
         )
 
     def forward_x(self, x, tau):
-        """
-        Simplified forward: pure MLP mapping (x, tau) -> u.
-
-        u(x, tau) = V / K, with positivity encouraged but not enforced
-        by any hand-crafted envelope.
-        """
         features = self._features_from_x(x, tau)
         h = self.trunk(features)
+        U = self.head_gate(h)
 
-        # Single linear head for u
-        u_raw = self.head_gate(h)  # reuse head_gate as the only head
-
-        # Optional: mild squashing to avoid extreme outputs, but keep it mostly linear
-        u = torch.nn.functional.softplus(u_raw)
-        return u
+        r = torch.full_like(x, self.r)
+        sigma = torch.full_like(x, self.sigma)
+        u_bs = bs_option_normalized_from_x(
+            x=x,
+            tau=tau,
+            r=r,
+            sigma_bs=sigma,
+            call_put=self.call_put,
+        )
+        return u_bs + U
 
     def forward(self, S, K, tau):
         eps = 1e-8
@@ -326,9 +329,9 @@ def train_network(
     epochs=5000,
     lr=1e-4,
     lambda_boundary=1.0,
-    lambda_terminal=2.0,
+    lambda_terminal=1.0,
     lambda_american=0.0,
-    collocation_method: str = "sobol",
+    collocation_method: str = "mc",
     grad_clip=1.0,
     print_every=100,
     best_model_path="best_pinn_x_space.pt",
@@ -343,9 +346,9 @@ def train_network(
     pinn.to(device)
 
     optimizer = torch.optim.AdamW(pinn.parameters(), lr=lr, weight_decay=weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer,
-        T_0=min(3000, max(epochs // 2, 500)),
+        T_max=epochs,
         eta_min=cosine_eta_min,
     )
 
@@ -382,6 +385,7 @@ def train_network(
             Npoints=n_pde,
             collocation_method=collocation_method,
             collocation_seed=col_seed,
+            atm_fraction=0.35,
         )
         loss_terminal = spot_terminal_condition_x(
             pinn=pinn,

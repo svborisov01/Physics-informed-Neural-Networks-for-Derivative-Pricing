@@ -66,12 +66,38 @@ class ModelSpec:
     eval_overrides: Dict[str, Any]
 
 
-def _json_default(obj):
+def _json_safe(obj: Any) -> Any:
+    """Recursively convert a structure to JSON-serializable data (incl. torch tensors)."""
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
     if isinstance(obj, (np.floating, np.integer)):
         return float(obj)
     if isinstance(obj, np.ndarray):
         return obj.tolist()
-    raise TypeError(type(obj))
+    if isinstance(obj, torch.Tensor):
+        return {
+            "_type": "torch.Tensor",
+            "shape": list(obj.shape),
+            "dtype": str(obj.dtype),
+        }
+    if isinstance(obj, dict):
+        if "u_mc" in obj and isinstance(obj.get("u_mc"), torch.Tensor):
+            return {
+                "_type": "mc_anchor_batch",
+                "n_points": int(obj["u_mc"].shape[0]),
+                "keys": sorted(k for k in obj.keys()),
+            }
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if callable(obj):
+        return repr(obj)
+    raise TypeError(f"Not JSON serializable: {type(obj)}")
+
+
+def _json_default(obj):
+    """``json.dumps`` fallback for leaf values (prefer ``_json_safe`` on the root)."""
+    return _json_safe(obj)
 
 
 def _plot_loss(history: dict, path: Path, title: str) -> None:
@@ -468,15 +494,16 @@ def main():
         ckpt = model_dir / "checkpoint.pt"
         (model_dir / "config.json").write_text(
             json.dumps(
-                {
-                    "key": spec.key,
-                    "label": spec.label,
-                    "benchmark": spec.benchmark,
-                    "train_kwargs": spec.train_kwargs,
-                    "eval_overrides": spec.eval_overrides,
-                },
+                _json_safe(
+                    {
+                        "key": spec.key,
+                        "label": spec.label,
+                        "benchmark": spec.benchmark,
+                        "train_kwargs": spec.train_kwargs,
+                        "eval_overrides": spec.eval_overrides,
+                    }
+                ),
                 indent=2,
-                default=_json_default,
             ),
             encoding="utf-8",
         )
